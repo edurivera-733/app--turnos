@@ -524,3 +524,9 @@ table.data tr.cur td { font-weight: 700; }
 
 .seg.tall button { min-height: 46px; line-height: 1.15; padding: 4px 4px; }
 .seg.tall small { font-size: 12px; font-weight: 500; opacity: .85; }
+
+/* 1ª noche: subes y trabajas (diagonal descanso → noche) */
+.cell.ns { background: linear-gradient(135deg, var(--card-2) 50%, var(--moon-wash) 50%); }
+.mini .g .ns { background: linear-gradient(135deg, transparent 50%, var(--moon-wash) 50%); }
+.cycle .ns { background: linear-gradient(135deg, var(--card-2) 50%, var(--moon-wash) 50%); color: var(--moon-ink); }
+.strip button.ns { background: linear-gradient(135deg, var(--card-2) 50%, var(--moon-wash) 50%); }

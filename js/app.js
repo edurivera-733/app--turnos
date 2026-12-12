@@ -37,7 +37,7 @@ const PATTERNS = {
 };
 
 const SHIFTS = {
-  NS: { name: 'Turno de noche', short: 'Noche', icon: '🌙', cls: 'n', kind: 'n', mark: 'up',
+  NS: { name: 'Turno de noche', short: 'Noche', icon: '🌙', cls: 'ns', kind: 'n', mark: 'up',
         desc: 'Subes a faena y trabajas la 1ª noche' },
   N:  { name: 'Turno de noche', short: 'Noche', icon: '🌙', cls: 'n', kind: 'n' },
   NB: { name: 'Bajada', short: 'Bajada', icon: '⬇️', cls: 'nb', kind: 'b', mark: 'down',
@@ -363,8 +363,23 @@ function render() {
 /* =========================================================
    Vista: Hoy
    ========================================================= */
+// Hora actual "HH:MM"
+function nowHM() { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+// Día de turno vigente: una noche de trabajo sigue siendo el turno del día en que empezó
+// hasta la hora de salida (p. ej. la 1ª noche del martes dura hasta el miércoles 08:00)
+function shiftDayNow() {
+  const cal = todayISO();
+  const st = db.settings;
+  const crosses = st.nightEnd < st.nightStart; // la noche pasa de medianoche
+  const y = addDays(cal, -1);
+  if (crosses && SHIFTS[shiftCode(y)].kind === 'n' && nowHM() < st.nightEnd) return { iso: y, carry: true, cal };
+  return { iso: cal, carry: false, cal };
+}
+
 function viewHoy() {
-  const t = todayISO();
+  const sd = shiftDayNow();
+  const t = sd.iso;   // día de turno (para el turno, el avance y lo agendado)
+  const cal = sd.cal; // fecha del calendario (para contar los días que faltan)
   const info = shiftInfo(t);
   const evs = eventsOn(t);
   const hol = holidayName(t);
@@ -373,6 +388,10 @@ function viewHoy() {
   if (info.s.desc && !info.override) sub = sub ? `${sub} · ${info.s.desc}` : info.s.desc;
   if (info.hours) sub += `${sub ? ' · ' : ''}${info.hours}`;
   if (info.override) sub = `Cambiado manualmente${info.hours ? ' · ' + info.hours : ''}`;
+  if (sd.carry) {
+    const last = isDown(shiftCode(cal));
+    sub = `${info.pos ? info.pos + ' · ' : ''}Sigues en el turno hasta las ${db.settings.nightEnd}${last ? ' y luego bajas de faena' : ''}`;
+  }
 
   // Progreso del bloque actual
   let progress = '';
@@ -381,7 +400,7 @@ function viewHoy() {
   if (!info.override && wb) {
     const total = dnum(wb.to) - dnum(wb.from) + 1;
     const done = dnum(t) - dnum(wb.from) + 1;
-    const left = dnum(wb.to) - dnum(t);
+    const left = dnum(wb.to) - dnum(cal);
     const lbl = wb.kind === 'n' ? 'Turno de noche' : 'Turno de día';
     progress = `<div class="progress"><div class="meter ${wb.kind}"><span style="width:${(done / total) * 100}%"></span></div>
       <div class="row"><span>${lbl}: ${fmtDM(wb.from)} → ${fmtDM(wb.to)}</span><span>${left === 0 ? 'Bajas hoy' : `Bajas ${inDays(left)}`}</span></div></div>`;
@@ -389,7 +408,7 @@ function viewHoy() {
     const total = dnum(rb.to) - dnum(rb.from) + 1;
     const done = dnum(t) - dnum(rb.from) + 1;
     progress = `<div class="progress"><div class="meter l"><span style="width:${(done / total) * 100}%"></span></div>
-      <div class="row"><span>Descanso: ${fmtDM(rb.from)} → ${fmtDM(rb.to)}</span><span>Subes ${inDays(dnum(rb.to) - dnum(t) + 1)}</span></div></div>`;
+      <div class="row"><span>Descanso: ${fmtDM(rb.from)} → ${fmtDM(rb.to)}</span><span>Subes ${inDays(dnum(rb.to) - dnum(cal) + 1)}</span></div></div>`;
   }
 
   const banners = evs.map((e) => {
@@ -403,7 +422,7 @@ function viewHoy() {
     <button class="today" data-action="day" data-date="${t}" style="width:100%;text-align:left">
       <div class="big-ico ${info.s.kind === 'd' ? 'd' : info.s.kind === 'n' ? 'n' : ''}">${info.s.icon}</div>
       <div style="min-width:0">
-        <div class="t-date cap">${name}${fmtLong(t)}${hol ? ` · 🎉 ${esc(hol)}` : ''}</div>
+        <div class="t-date cap">${name}${sd.carry ? `Noche del ${fmtLong(t)} (ahora ${fmtShort(cal)}, ${nowHM()})` : fmtLong(t)}${hol ? ` · 🎉 ${esc(hol)}` : ''}</div>
         <div class="t-title">${evs.length ? `${catById(evs[0].cat).emoji} ${esc(catById(evs[0].cat).name)}` : esc(title)}</div>
         <div class="t-sub">${evs.length ? `Turno: ${esc(info.s.name)}${info.pos ? ' · ' + info.pos : ''}` : esc(sub)}</div>
       </div>
@@ -413,8 +432,11 @@ function viewHoy() {
   </section>`;
 
   // Próxima subida / bajada
-  const nUp = findNext(addDays(t, 1), isUp);
-  const nDown = findNext(t, isDown);
+  const nUp = findNext(addDays(cal, 1), isUp);
+  // Si la bajada de hoy ya pasó (después de la hora de salida), mostrar la siguiente
+  const cc = shiftCode(cal);
+  const downPassed = (cc === 'NB' && nowHM() >= db.settings.nightEnd) || ((cc === 'DB' || cc === 'DE') && nowHM() >= db.settings.dayEnd);
+  const nDown = findNext(downPassed ? addDays(cal, 1) : cal, isDown);
   const upTxt = nUp ? (shiftCode(nUp.iso) === 'NS' ? 'turno de noche' : 'turno de día') : '';
   const next = `<div class="next-grid">
     <button class="card" data-action="day" data-date="${nUp ? nUp.iso : t}" style="text-align:left">
@@ -435,7 +457,7 @@ function viewHoy() {
     const iso = addDays(t, k);
     const si = shiftInfo(iso);
     const dots = eventsOn(iso).slice(0, 3).map((e) => `<i style="background:${catById(e.cat).color}"></i>`).join('');
-    strip += `<button class="${si.s.cls === 'd' || si.s.cls === 'n' ? si.s.cls : ''} ${k === 0 ? 'is-today' : ''} ${holidayName(iso) ? 'hol' : ''}" data-action="day" data-date="${iso}">
+    strip += `<button class="${si.s.kind === 'd' ? 'd' : si.s.kind === 'n' ? (si.code === 'NS' ? 'ns' : 'n') : ''} ${k === 0 ? 'is-today' : ''} ${holidayName(iso) ? 'hol' : ''}" data-action="day" data-date="${iso}">
       <span class="wd"${isRed(iso) ? ' style="color:var(--red-ink)"' : ''}>${WD_S[dow(iso)]}</span>
       <span class="dn">${Number(iso.slice(8))}</span>
       <span class="ic">${si.s.kind === 'l' ? '' : si.s.icon}</span>
@@ -582,6 +604,7 @@ function viewAnio() {
       <div class="legend-row" style="margin-top:0">
         <span><i style="background:var(--sun-wash)"></i>Turno de día</span>
         <span><i style="background:var(--moon-wash)"></i>Turno de noche</span>
+        <span><i style="background:linear-gradient(135deg, transparent 50%, var(--moon-wash) 50%)"></i>Subida a la noche</span>
         <span><i style="background:linear-gradient(135deg, transparent 50%, var(--sun-wash) 50%)"></i>Subida</span>
         <span><i style="background:linear-gradient(135deg, var(--moon-wash) 50%, transparent 50%)"></i>Bajada</span>
         ${db.settings.holidays ? '<span><i style="box-shadow:inset 0 0 0 2px var(--red-ink)"></i><b style="color:var(--red-ink)">Feriado</b></span>' : ''}
@@ -1385,12 +1408,14 @@ view.addEventListener('touchend', (e) => {
 }, { passive: true });
 
 // Al volver a la app otro día, refrescar "Hoy"
-let lastDay = todayISO();
+const dayKey = () => `${todayISO()}|${shiftDayNow().iso}`;
+let lastDay = dayKey();
+function refreshIfDayChanged() {
+  if (dayKey() !== lastDay) { lastDay = dayKey(); if (sheet.hidden) render(); }
+}
+setInterval(refreshIfDayChanged, 60000);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && todayISO() !== lastDay) {
-    lastDay = todayISO();
-    if (sheet.hidden) render();
-  }
+  if (document.visibilityState === 'visible') refreshIfDayChanged();
   if (document.visibilityState === 'hidden') saveDayNote();
 });
 
